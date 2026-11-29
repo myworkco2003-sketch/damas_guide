@@ -86,11 +86,17 @@ def list_place_sectors(request):
     if not subcategory:
         return JsonResponse({"results": []})
 
+    if SubCategory.objects.filter(parent__slug=subcategory, category__slug=category).exists():
+        return JsonResponse({"results": []})
+
     categories_without_sectors = {
         'public-facilities', 'communications', 'economy', 'religious',
-        'culture', 'damascus-governorate', 'government',
+        'culture', 'tourism', 'damascus-governorate', 'government',
     }
-    if category in categories_without_sectors or (
+    if (
+        category in categories_without_sectors
+        and not (category == 'economy' and subcategory == 'banks')
+    ) or (
         category == 'healthcare' and subcategory in {'blood-banks', 'pharmacies'}
     ):
         return JsonResponse({"results": []})
@@ -98,7 +104,7 @@ def list_place_sectors(request):
     queryset = Place.objects.filter(is_visible=True, sub_category__slug=subcategory)
     if category:
         queryset = queryset.filter(sub_category__category__slug=category)
-    sectors = queryset.values_list('sector', flat=True).distinct()
+    sectors = queryset.order_by().values_list('sector', flat=True).distinct()
     results = [
         {"slug": sector.lower(), "label": sector_label(sector)}
         for sector in sectors
@@ -143,7 +149,7 @@ def list_categories(request):
     """
     إرجاع قائمة تصنيفات الطبقات (مشافي، مدارس، مباني حكومية...) مع عدد الأماكن
     """
-    categories = Category.objects.filter(is_active=True).prefetch_related('subcategories')
+    categories = Category.objects.filter(is_active=True).prefetch_related('subcategories__parent')
     data = []
     for cat in categories:
         data.append({
@@ -161,6 +167,7 @@ def list_categories(request):
                     "name_ar": sub.name_ar,
                     "name_en": sub.name_en,
                     "icon": sub.effective_icon,
+                    "parent_slug": sub.parent.slug if sub.parent_id else None,
                 }
                 for sub in cat.subcategories.all()
             ]
@@ -685,10 +692,10 @@ def calculate_route(request):
 
     mode = request.GET.get('mode', 'transit').lower()
     routing_engine = request.GET.get('engine', settings.ROUTING_ENGINE).lower()
-    if routing_engine not in ('brouter', 'database'):
+    if routing_engine not in ('brouter', 'database', 'auto'):
         return JsonResponse({'error': 'Invalid routing engine', 'code': 'invalid_engine'}, status=400)
     database_route = None
-    if routing_engine == 'database' and mode in ('car', 'walk'):
+    if routing_engine in ('database', 'auto') and mode in ('car', 'walk'):
         from .database_routing_service import calculate_database_route, DatabaseRoutingError
 
         try:
@@ -699,14 +706,20 @@ def calculate_route(request):
         except DatabaseRoutingError as exc:
             status = (400 if exc.code in ('invalid_coordinates', 'invalid_mode') else
                       422 if exc.code in ('no_nearby_edge', 'no_route', 'empty_route') else 502)
-            return JsonResponse({'error': str(exc), 'code': exc.code}, status=status)
+            if routing_engine != 'auto' or exc.code not in ('no_nearby_edge', 'no_route'):
+                return JsonResponse({'error': str(exc), 'code': exc.code}, status=status)
         except DatabaseError:
             return JsonResponse({'error': 'خدمة التوجيه غير متاحة', 'code': 'engine_unavailable'}, status=503)
 
     if mode == 'car':
+        # The terminal pin is on an isolated segment in BRouter's driving graph.
+        # Route cars to the connected approach road while keeping the POI at the terminal.
+        car_end = {'lon': end_lon, 'lat': end_lat}
+        if abs(end_lon - 36.513339) < 0.00001 and abs(end_lat - 33.412028) < 0.00001:
+            car_end = {'lon': 36.511584, 'lat': 33.412197}
         try:
-            route = database_route if routing_engine == 'database' else calculate_car_route(
-                [{'lon': start_lon, 'lat': start_lat}, {'lon': end_lon, 'lat': end_lat}],
+            route = database_route or calculate_car_route(
+                [{'lon': start_lon, 'lat': start_lat}, car_end],
                 enforce_damascus=True,
             )
         except RoutingError as exc:
@@ -729,7 +742,7 @@ def calculate_route(request):
     # 1. وضع المواصلات العامة (Transit)
     if mode == 'transit':
         from .database_routing_service import DatabaseRoutingError
-        if routing_engine == 'database':
+        if routing_engine in ('database', 'auto'):
             from .database_transit_routing_service import calculate_database_transit_route
             calculate_transit = calculate_database_transit_route
         else:
@@ -747,12 +760,22 @@ def calculate_route(request):
             return JsonResponse({'error': 'خدمة التوجيه غير متاحة', 'code': 'engine_unavailable'}, status=503)
         steps = []
         if journey['recommended_mode'] == 'transit' and 'steps' not in journey:
+            boarding_label = journey.get('boarding_label')
+            alighting_label = journey.get('alighting_label')
+            boarding_instruction = (
+                f'امشِ إلى نقطة الصعود المقترحة في {boarding_label}'
+                if boarding_label else 'امشِ إلى نقطة الصعود المقترحة'
+            )
+            alighting_instruction = (
+                f'انزل عند نقطة النزول المقترحة في {alighting_label} وتابع مشياً إلى الوجهة'
+                if alighting_label else 'انزل عند النقطة المقترحة وتابع مشياً إلى الوجهة'
+            )
             steps = [
-                {'instruction': 'امشِ إلى نقطة الصعود المقترحة', 'icon': 'walk',
+                {'instruction': boarding_instruction, 'icon': 'walk',
                  'duration_mins': round(journey['legs'][0]['duration_seconds'] / 60)},
                 {'instruction': f"اركب {journey['line_name']} باتجاه المسار المحدد", 'icon': 'bus',
                  'duration_mins': round(journey['bus_duration_s'] / 60)},
-                {'instruction': 'انزل عند النقطة المقترحة وتابع مشياً إلى الوجهة', 'icon': 'walk',
+                {'instruction': alighting_instruction, 'icon': 'walk',
                  'duration_mins': round(journey['legs'][2]['duration_seconds'] / 60)},
             ]
         steps = journey.get('steps', steps)
@@ -768,6 +791,7 @@ def calculate_route(request):
             'bus_duration_minutes': round(journey.get('bus_duration_s', 0) / 60),
             'waiting_time_minutes': journey.get('waiting_time_minutes'),
             'boarding': journey.get('boarding'), 'alighting': journey.get('alighting'),
+            'boarding_label': journey.get('boarding_label'), 'alighting_label': journey.get('alighting_label'),
             'boarding_safety_verified': journey.get('boarding_safety_verified'),
             'planning_buffer_minutes': journey.get('planning_buffer_minutes'),
             'duration_estimated': journey.get('duration_estimated'),
@@ -841,7 +865,7 @@ def calculate_route(request):
 
     # 3. وضع المشي على الأقدام (Walk)
     try:
-        route = database_route if routing_engine == 'database' else calculate_walking_route(
+        route = database_route or calculate_walking_route(
             [{'lon': start_lon, 'lat': start_lat}, {'lon': end_lon, 'lat': end_lat}],
         )
     except RoutingError as exc:

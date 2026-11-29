@@ -1,3 +1,4 @@
+from .map_bounds import MAP_BOUNDS
 from django.db import models
 from django.contrib.gis.db import models as gis_models
 from django.core.validators import MinValueValidator, MaxValueValidator
@@ -138,6 +139,7 @@ class SubCategory(models.Model):
         related_name='subcategories',
         verbose_name="التصنيف الرئيسي"
     )
+    parent = models.ForeignKey('self', on_delete=models.CASCADE, null=True, blank=True, related_name='children')
     name_ar = models.CharField(max_length=100, verbose_name="اسم التصنيف الفرعي")
     name_en = models.CharField(max_length=100, blank=True)
     slug = models.SlugField(max_length=100)
@@ -173,10 +175,7 @@ class SubCategory(models.Model):
 #! جدول الاماكن
 #!Done
 # حدود الإحداثيات المسموحة
-LAT_MIN = 33.40
-LAT_MAX = 33.63
-LON_MIN = 36.14
-LON_MAX = 36.44
+LON_MIN, LAT_MIN, LON_MAX, LAT_MAX = MAP_BOUNDS
 
 
 class Place(models.Model):
