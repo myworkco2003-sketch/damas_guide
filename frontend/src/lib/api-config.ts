@@ -14,7 +14,7 @@ export function getApiBaseUrl(): string {
     if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
       return 'http://127.0.0.1:8000/api';
     }
-    // Production: relative to domain and base path
+    // Public tunnel: proxy API requests through the same origin.
     return `${BASE_PATH}/api`;
   }
   return 'http://127.0.0.1:8000/api';

@@ -39,7 +39,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "منصة خريطة محافظة دمشق الموحدة | Damascus Governorate Map Platform",
+  title: "  محافظة دمشق  ",
   description: "المنصة الجغرافية الرسمية لمحافظة دمشق - الخريطة المتجهة، شبكة النقل العام، ونقاط الاهتمام المعتمدة",
   applicationName: "خريطة دمشق",
   appleWebApp: {

@@ -11,6 +11,8 @@ export interface RouteLeg {
   direction?: 'outbound' | 'inbound';
   boarding?: number[];
   alighting?: number[];
+  boarding_label?: string;
+  alighting_label?: string;
 }
 
 export interface RouteResult {
@@ -39,6 +41,8 @@ export interface RouteResult {
   waiting_time_minutes?: number | null;
   boarding?: number[];
   alighting?: number[];
+  boarding_label?: string;
+  alighting_label?: string;
   boarding_safety_verified?: boolean;
   start?: { longitude: number; latitude: number };
   end?: { longitude: number; latitude: number };
@@ -55,7 +59,7 @@ export async function fetchRoutingResult(
   const query = new URLSearchParams({
     start_lat: String(origin.lat), start_lon: String(origin.lon),
     end_lat: String(destination.lat), end_lon: String(destination.lon), mode,
-    engine: 'database',
+    engine: mode === 'transit' ? 'database' : 'auto',
   });
   const response = await fetch(`${apiBaseUrl}/routing/?${query}`, { signal });
   const data = await response.json();
