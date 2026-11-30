@@ -54,7 +54,7 @@ class AdminAreaService
     {
         $b = config('damascus.bounds');
 
-        return $lat >= $b['lat_min'] && $lat <= $b['lat_max']
-            && $lon >= $b['lon_min'] && $lon <= $b['lon_max'];
+        return $lat >= $b['latitude']['min'] && $lat <= $b['latitude']['max']
+            && $lon >= $b['longitude']['min'] && $lon <= $b['longitude']['max'];
     }
 }

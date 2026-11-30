@@ -23,7 +23,7 @@ class StorePlaceRequest extends FormRequest
             'sub_category_id' => [
                 'required',
                 'integer',
-                'exists:sub_categories,id',
+                'exists:subcategories,id',
             ],
 
             'admin_area_id' => [
