@@ -4,100 +4,124 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Admin\Place\IndexPlaceRequest;
+use App\Http\Requests\Api\Admin\Place\MapPlacRequest;
 use App\Http\Requests\Api\Admin\Place\StorePlaceRequest;
 use App\Http\Requests\Api\Admin\Place\UpdatePlaceRequest;
-use App\Http\Resources\PlaceResource;
-use App\Models\Place;
+use App\Http\Resources\PlaceAdminResource;
 use App\Services\Admin\PlaceService;
-use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Response;
 
-#[Group('Admin Places', description: 'إدارة الأماكن ونقاط الاهتمام (لوحة التحكم)')]
 class PlaceController extends Controller
 {
-    public function __construct(private readonly PlaceService $service) {}
+    public function __construct(
+        private readonly PlaceService $placeService
+    ) {}
 
     /**
-     * قائمة الأماكن
-     *
-     * نفس ترقيم DRF: count / next / previous / results. (management_api.PlaceList)
+     * List places with filters and pagination.
      */
     public function index(IndexPlaceRequest $request): JsonResponse
     {
-        $page = $this->service->paginate($request->filters(), $request->perPage());
+        $places = $this->placeService->index(
+            $request->validated()
+        );
+
+        $currentPage = $places->currentPage();
 
         return response()->json([
-            'count' => $page->total(),
-            'next' => $page->nextPageUrl(),
-            'previous' => $page->previousPageUrl(),
-            'results' => PlaceResource::collection($page->items())->resolve(),
+            'count' => $places->total(),
+
+            'next' => $currentPage < $places->lastPage()
+                ? $request->fullUrlWithQuery([
+                    'page' => $currentPage + 1,
+                ])
+                : null,
+
+            'previous' => $currentPage > 1
+                ? $request->fullUrlWithQuery([
+                    'page' => $currentPage - 1,
+                ])
+                : null,
+
+            'results' => PlaceAdminResource::collection(
+                $places->items()
+            )->resolve($request),
         ]);
-    }
-
-    /** إضافة مكان مع معلومات التواصل والوسائط */
-    public function store(StorePlaceRequest $request): JsonResponse
-    {
-        $place = $this->service->create($request->validated());
-
-        return (new PlaceResource($place))->response()->setStatusCode(Response::HTTP_CREATED);
-    }
-
-    /** تفاصيل مكان */
-    public function show(Place $place): PlaceResource
-    {
-        return new PlaceResource($this->service->find($place));
     }
 
     /**
-     * تعديل مكان
-     *
-     * إذا انبعتت communication_info أو media بتستبدل القديمة بالكامل.
+     * Create a new place.
      */
-    public function update(UpdatePlaceRequest $request, Place $place): PlaceResource
+    public function store(StorePlaceRequest $request): JsonResponse
     {
-        return new PlaceResource($this->service->update($place, $request->validated()));
+        $place = $this->placeService->store(
+            $request->validated()
+        );
+
+        return response()->json(
+            new PlaceAdminResource($place),
+            201
+        );
     }
 
-    /** حذف مكان */
-    public function destroy(Place $place): Response
+    /**
+     * Show a single place.
+     */
+    public function show(int $place): JsonResponse
     {
-        $this->service->delete($place);
+        $place = $this->placeService->show($place);
 
-        return response()->noContent();
+        return response()->json(
+            new PlaceAdminResource($place)
+        );
     }
 
-    /** قوائم الفورم + csrf_token (management_api.metadata) */
+    /**
+     * Update an existing place.
+     */
+    public function update(
+        UpdatePlaceRequest $request,
+        int $place
+    ): JsonResponse {
+        $place = $this->placeService->update(
+            $place,
+            $request->validated()
+        );
+
+        return response()->json(
+            new PlaceAdminResource($place)
+        );
+    }
+
+    /**
+     * Delete a place.
+     */
+    public function destroy(int $place): JsonResponse
+    {
+        $this->placeService->destroy($place);
+
+        return response()->json(null, 204);
+    }
+
+    /**
+     * Return metadata required by the admin places interface.
+     */
     public function metadata(): JsonResponse
     {
-        return response()->json([
-            'csrf_token' => csrf_token(),
-            ...$this->service->metadata(),
-        ]);
+        return response()->json(
+            $this->placeService->metadata()
+        );
     }
 
-    /** نقاط الخريطة: bbox مطلوب، أقصى 5000 و truncated إذا في أكثر (management_api.map_places) */
-    public function map(IndexPlaceRequest $request): JsonResponse
+    /**
+     * Return places as GeoJSON for the admin map.
+     */
+    public function map(MapPlacRequest $request): JsonResponse
     {
-        if (! $request->filled('bbox')) {
-            return response()->json(['bbox' => ['حدود الخريطة مطلوبة']], 400);
-        }
-
-        [$places, $truncated] = $this->service->forMap($request->filters());
-
-        return response()->json([
-            'type' => 'FeatureCollection',
-            'truncated' => $truncated,
-            'features' => $places->map(fn (Place $p) => [
-                'type' => 'Feature',
-                'id' => $p->id,
-                'geometry' => ['type' => 'Point', 'coordinates' => [$p->longitude, $p->latitude]],
-                'properties' => [
-                    'id' => $p->id,
-                    'title' => $p->title_ar,
-                    'color' => $p->subCategory?->effective_color ?? '#064239',
-                ],
-            ])->values(),
-        ]);
+        return response()->json(
+            $this->placeService->map(
+                $request->validated()
+            )
+        );
     }
 }

@@ -7,18 +7,22 @@ use App\Http\Resources\CategoryCollection;
 use App\Services\General\CategoryService;
 use Dedoc\Scramble\Attributes\Group;
 
-#[Group('Categories', description: 'تصنيفات الطبقات والتصنيفات الفرعية')]
+#[Group('Categories', description: 'تصنيفات الأماكن والمنشآت')]
 class CategoryController extends Controller
 {
-    public function __construct(private readonly CategoryService $service) {}
+    public function __construct(
+        private readonly CategoryService $service
+    ) {}
 
     /**
-     * قائمة التصنيفات
+     * قائمة التصنيفات الرئيسية والفرعية.
      *
-     * التصنيفات الفعّالة مع تصنيفاتها الفرعية وعدد الأماكن الظاهرة لكل تصنيف. (views.list_categories)
+     * مطابقة لـ views.list_categories في Django.
      */
     public function index(): CategoryCollection
     {
-        return new CategoryCollection($this->service->activeWithSubcategories());
+        return new CategoryCollection(
+            $this->service->list()
+        );
     }
 }

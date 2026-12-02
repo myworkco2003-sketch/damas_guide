@@ -16,6 +16,10 @@ class DatabaseSeeder extends Seeder
             StreetSeeder::class,
             CategorySeeder::class,
             SubCategorySeeder::class,
+            PermanentLandmarkSeeder::class,
+            PlaceSeeder::class,
+            AdditionalPlacesSeeder::class,
+            PoiRichDetailsSeeder::class,
         ]);
     }
 }

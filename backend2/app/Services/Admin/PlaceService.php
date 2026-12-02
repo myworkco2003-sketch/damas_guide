@@ -5,172 +5,327 @@ namespace App\Services\Admin;
 use App\Models\AdminArea;
 use App\Models\Category;
 use App\Models\Place;
-use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class PlaceService
 {
-    /** حقول إلها قيمة افتراضية وما بتقبل null بالجدول */
-    private const DEFAULTS = [
-        'title_en' => '',
-        'description' => '',
-        'location_text' => '',
-        'sector' => 'Public',
-        'opening_hours' => [],
-    ];
-
-    private const WITH = ['subCategory.category', 'adminArea', 'communicationInfo', 'media'];
-
-    /** مرتبة بالـ id مثل PlaceList بـ Django */
-    public function paginate(array $filters, int $perPage = 25): LengthAwarePaginator
+    /**
+     * عرض الأماكن مع الفلاتر و Pagination.
+     */
+    public function index(array $params): LengthAwarePaginator
     {
-        return Place::query()
-            ->with(self::WITH)
-            ->filteredBy($filters)
-            ->orderBy('id')
-            ->paginate($perPage)
-            ->withQueryString();
+        $query = $this->filteredQuery($params)
+            ->with([
+                'subCategory.category',
+                'adminArea',
+                'communicationInfo',
+                'media',
+            ])
+            ->orderBy('id');
+
+        $pageSize = min(
+            max((int) ($params['page_size'] ?? 25), 1),
+            100
+        );
+
+        $page = max((int) ($params['page'] ?? 1), 1);
+
+        return $query->paginate(
+            $pageSize,
+            ['*'],
+            'page',
+            $page
+        );
     }
 
-    /** @return array{0: Collection<int, Place>, 1: bool} [places, truncated] */
-    public function forMap(array $filters, int $limit = 5000): array
+    /**
+     * جلب الأماكن الظاهرة ضمن حدود الخريطة.
+     */
+    public function map(array $params): array
     {
-        $rows = Place::query()
-            ->with('subCategory.category')
-            ->filteredBy($filters)
-            ->orderBy('id')
-            ->limit($limit + 1)
-            ->get();
+        $query = $this->filteredQuery($params)
+            ->with('subCategory')
+            ->orderBy('id');
 
-        return [$rows->take($limit), $rows->count() > $limit];
-    }
+        // نطلب 5001 سجل لمعرفة إن كانت النتائج تتجاوز الحد.
+        $places = $query->limit(5001)->get();
 
-    public function find(Place $place): Place
-    {
-        return $place->load(self::WITH);
-    }
+        $truncated = $places->count() > 5000;
 
-    public function create(array $data): Place
-    {
-        return DB::transaction(function () use ($data) {
-            [$attributes, $contacts, $media] = $this->split($data);
+        $features = $places
+            ->take(5000)
+            ->map(function (Place $place): array {
+                return [
+                    'type' => 'Feature',
+                    'id' => $place->id,
+                    'geometry' => [
+                        'type' => 'Point',
+                        'coordinates' => [
+                            (float) $place->longitude,
+                            (float) $place->latitude,
+                        ],
+                    ],
+                    'properties' => [
+                        'id' => $place->id,
+                        'title' => $place->title_ar,
+                        'color' => $place->subCategory?->effective_color
+                            ?? '#064239',
+                    ],
+                ];
+            })
+            ->values()
+            ->all();
 
-            // Django: is_verified الافتراضي false من لوحة التحكم
-            $attributes['is_verified'] ??= false;
-
-            $place = Place::create($this->withDefaults($attributes));
-
-            $this->syncChildren($place, $contacts, $media);
-
-            return $this->find($place);
-        });
-    }
-
-    public function update(Place $place, array $data): Place
-    {
-        return DB::transaction(function () use ($place, $data) {
-            [$attributes, $contacts, $media] = $this->split($data);
-
-            $place->update($this->withDefaults($attributes));
-
-            $this->syncChildren($place, $contacts, $media);
-
-            return $this->find($place->refresh());
-        });
-    }
-
-    public function delete(Place $place): void
-    {
-        // communication_info و place_media عليهم cascadeOnDelete
-        $place->delete();
-    }
-
-    /** @return array<string, mixed> */
-    public function metadata(): array
-    {
         return [
-            'categories' => Category::query()
-                ->with('subcategories:id,category_id,name_ar')
-                ->orderBy('sort_order')->orderBy('id')
-                ->get()
-                ->map(fn (Category $c) => [
-                    'id' => $c->id,
-                    'name_ar' => $c->name_ar,
-                    'subcategories' => $c->subcategories
-                        ->map(fn ($s) => ['id' => $s->id, 'name_ar' => $s->name_ar])
-                        ->values(),
-                ])
-                ->values(),
-
-            'admin_areas' => AdminArea::query()->orderBy('level')->orderBy('id')->get(['id', 'name_ar']),
-
-            'sectors' => collect(['Public', 'private', 'joint'])
-                ->merge(Place::query()->distinct()->pluck('sector'))
-                ->unique()
-                ->sort()
-                ->values(),
-
-            'contact_types' => [
-                ['phone', 'هاتف'],
-                ['mobile', 'موبايل'],
-                ['whatsapp', 'واتساب'],
-                ['email', 'بريد إلكتروني'],
-                ['website', 'موقع إلكتروني'],
-                ['facebook', 'فيسبوك'],
-                ['instagram', 'إنستغرام'],
-                ['telegram', 'تيليغرام'],
-            ],
+            'type' => 'FeatureCollection',
+            'truncated' => $truncated,
+            'features' => $features,
         ];
     }
 
-    /** @return array{0: array<string, mixed>, 1: ?array, 2: ?array} */
-    private function split(array $data): array
+    /**
+     * إنشاء مكان جديد مع بيانات التواصل والوسائط.
+     */
+    public function store(array $data): Place
     {
-        $contacts = array_key_exists('communication_info', $data)
-            ? array_map(fn (array $row) => [
-                'type' => $row['type'],
-                'value' => trim($row['value']),
-            ], $data['communication_info'])
-            : null;
+        return DB::transaction(function () use ($data): Place {
+            $contacts = $data['communication_info'] ?? null;
+            $media = $data['media'] ?? null;
 
-        $media = array_key_exists('media', $data)
-            ? array_map(fn (array $row) => [
-                'file_url' => $row['file_url'],
-                'media_type' => $row['media_type'],
-                'caption' => $row['caption'] ?? '',
-                'is_cover' => (bool) ($row['is_cover'] ?? false),
-            ], $data['media'])
-            : null;
+            unset(
+                $data['communication_info'],
+                $data['media']
+            );
 
-        unset($data['communication_info'], $data['media']);
+            // Django يجعل القيمة الافتراضية false عند الإنشاء.
+            $data['is_verified'] ??= false;
 
-        return [$data, $contacts, $media];
+            $place = Place::create($data);
+
+            $this->syncContacts($place, $contacts);
+            $this->syncMedia($place, $media);
+
+            return $this->loadPlaceRelations($place);
+        });
     }
 
-    /** Laravel بيحوّل "" لـ null، فنرجّعها للقيمة الافتراضية */
-    private function withDefaults(array $attributes): array
+    /**
+     * تعديل مكان موجود.
+     */
+    public function update(int $placeId, array $data): Place
     {
-        foreach (self::DEFAULTS as $key => $default) {
-            if (array_key_exists($key, $attributes) && $attributes[$key] === null) {
-                $attributes[$key] = $default;
+        return DB::transaction(function () use ($placeId, $data): Place {
+            $place = Place::findOrFail($placeId);
+
+            $contacts = $data['communication_info'] ?? null;
+            $media = $data['media'] ?? null;
+
+            $hasContacts = array_key_exists('communication_info', $data);
+            $hasMedia = array_key_exists('media', $data);
+
+            unset(
+                $data['communication_info'],
+                $data['media']
+            );
+
+            if ($data !== []) {
+                $place->update($data);
             }
+
+            // لا نستبدل البيانات إلا إذا أُرسلت المصفوفة.
+            if ($hasContacts) {
+                $this->syncContacts($place, $contacts);
+            }
+
+            if ($hasMedia) {
+                $this->syncMedia($place, $media);
+            }
+
+            return $this->loadPlaceRelations($place);
+        });
+    }
+
+    /**
+     * عرض تفاصيل مكان.
+     */
+    public function show(int $placeId): Place
+    {
+        return Place::with([
+            'subCategory.category',
+            'adminArea',
+            'communicationInfo',
+            'media',
+        ])->findOrFail($placeId);
+    }
+
+    /**
+     * حذف مكان.
+     */
+    public function destroy(int $placeId): void
+    {
+        $place = Place::findOrFail($placeId);
+
+        $place->delete();
+    }
+
+    /**
+     * الفلاتر المشتركة بين القائمة والخريطة.
+     */
+   
+private function filteredQuery(array $params): Builder
+{
+    $query = Place::query();
+
+    if (isset($params['category_id']) && $params['category_id'] !== '') {
+        $query->whereHas('subCategory', function (Builder $subcategoryQuery) use ($params) {
+            $subcategoryQuery->where(
+                'category_id',
+                (int) $params['category_id']
+            );
+        });
+    }
+
+    foreach ([
+        'subcategory_id' => 'sub_category_id',
+        'admin_area_id' => 'admin_area_id',
+    ] as $parameter => $column) {
+        if (isset($params[$parameter]) && $params[$parameter] !== '') {
+            $query->where($column, (int) $params[$parameter]);
+        }
+    }
+
+    foreach (['is_visible', 'is_verified'] as $field) {
+        if (array_key_exists($field, $params)) {
+            $query->where($field, $params[$field] === 'true');
+        }
+    }
+
+    if (! empty($params['search'])) {
+        $term = trim($params['search']);
+
+        $query->where(function (Builder $builder) use ($term) {
+            $builder
+                ->where('title_ar', 'ilike', "%{$term}%")
+                ->orWhere('title_en', 'ilike', "%{$term}%");
+        });
+    }
+
+    if (! empty($params['bbox'])) {
+        [$west, $south, $east, $north] = array_map(
+            'floatval',
+            explode(',', $params['bbox'])
+        );
+
+        $query
+            ->where('longitude', '>=', $west)
+            ->where('longitude', '<=', $east)
+            ->where('latitude', '>=', $south)
+            ->where('latitude', '<=', $north);
+    }
+
+    return $query;
+}
+
+
+    /**
+     * استبدال بيانات التواصل.
+     */
+    private function syncContacts(Place $place, ?array $contacts): void
+    {
+        if ($contacts === null) {
+            return;
         }
 
-        return $attributes;
-    }
+        $place->communicationInfo()->delete();
 
-    /** مثل Django: بيمسح القديم ويدخل الجديد، فقط إذا المفتاح انبعت */
-    private function syncChildren(Place $place, ?array $contacts, ?array $media): void
-    {
-        if ($contacts !== null) {
-            $place->communicationInfo()->delete();
+        if ($contacts !== []) {
             $place->communicationInfo()->createMany($contacts);
         }
+    }
 
-        if ($media !== null) {
-            $place->media()->delete();
+    /**
+     * استبدال الوسائط.
+     */
+    private function syncMedia(Place $place, ?array $media): void
+    {
+        if ($media === null) {
+            return;
+        }
+
+        $place->media()->delete();
+
+        if ($media !== []) {
             $place->media()->createMany($media);
         }
     }
+
+    /**
+     * تحميل العلاقات بعد الحفظ.
+     */
+    private function loadPlaceRelations(Place $place): Place
+    {
+        return $place->load([
+            'subCategory.category',
+            'adminArea',
+            'communicationInfo',
+            'media',
+        ]);
+    }
+
+    /**
+     * بيانات التصنيفات والمناطق والقطاعات.
+     */
+    
+public function metadata(): array
+{
+    $categories = Category::query()
+        ->with('subcategories')
+        ->get()
+        ->map(function (Category $category): array {
+            return [
+                'id' => $category->id,
+                'name_ar' => $category->name_ar,
+                'subcategories' => $category->subcategories
+                    ->map(fn ($subcategory) => [
+                        'id' => $subcategory->id,
+                        'name_ar' => $subcategory->name_ar,
+                    ])
+                    ->values()
+                    ->all(),
+            ];
+        })
+        ->all();
+
+    $adminAreas = AdminArea::query()
+        ->select('id', 'name_ar')
+        ->get()
+        ->toArray();
+
+$sectors = [
+    ['Public', 'عام'],
+    ['private', 'خاص'],
+    ['joint', 'مشترك'],
+];
+
+    $contactTypes = [
+        ['phone', 'هاتف'],
+        ['mobile', 'موبايل'],
+        ['whatsapp', 'واتساب'],
+        ['email', 'بريد إلكتروني'],
+        ['website', 'موقع إلكتروني'],
+        ['facebook', 'فيسبوك'],
+        ['instagram', 'إنستغرام'],
+        ['telegram', 'تيليغرام'],
+    ];
+
+    return [
+        'categories' => $categories,
+        'admin_areas' => $adminAreas,
+        'sectors' => $sectors,
+        'contact_types' => $contactTypes,
+    ];
+}
+
 }

@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Support\SearchIndex;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,6 +11,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Place extends Model
 {
     use HasFactory;
+
+    /** تسميات القطاعات (sector_label بـ Django) */
+    private const SECTOR_LABELS = [
+        'public' => 'قطاع عام / حكومي',
+        'private' => 'قطاع خاص',
+        'joint' => 'قطاع مشترك',
+    ];
 
     protected $table = 'places';
 
@@ -37,7 +43,7 @@ class Place extends Model
         'sector' => 'Public',
         'location_text' => '',
         'opening_hours' => '{}',
-        'is_verified' => true,
+        'is_verified' => false,
         'is_visible' => true,
     ];
 
@@ -90,54 +96,28 @@ class Place extends Model
         return $this->hasMany(PlaceMedia::class, 'place_id');
     }
 
-    public function scopeVisible(Builder $query): void
-    {
-        $query->where('is_visible', true);
-    }
-
-    /**
-     * نفس فلاتر Django (management_api.filtered_places).
-     *
-     * المفاتيح المدعومة: category_id, subcategory_id, admin_area_id,
-     * is_visible (bool), is_verified (bool), search, bbox [west, south, east, north]
-     *
-     * @param  array<string, mixed>  $filters
-     */
-    public function scopeFilteredBy(Builder $query, array $filters): void
-    {
-        $query
-            ->when($filters['category_id'] ?? null, fn (Builder $q, $id) => $q->whereHas(
-                'subCategory',
-                fn (Builder $sub) => $sub->where('category_id', $id)
-            ))
-            ->when($filters['subcategory_id'] ?? null, fn (Builder $q, $id) => $q->where('sub_category_id', $id))
-            ->when($filters['admin_area_id'] ?? null, fn (Builder $q, $id) => $q->where('admin_area_id', $id));
-
-        foreach (['is_visible', 'is_verified'] as $flag) {
-            if (isset($filters[$flag])) {
-                $query->where($flag, (bool) $filters[$flag]);
-            }
-        }
-
-        if (! empty($filters['search'])) {
-            // icontains: LOWER(..) LIKE يشتغل على pgsql و sqlite
-            $term = '%'.addcslashes(mb_strtolower(trim($filters['search'])), '%_\\').'%';
-
-            $query->where(fn (Builder $q) => $q
-                ->whereRaw("LOWER(title_ar) LIKE ? ESCAPE '\\'", [$term])
-                ->orWhereRaw("LOWER(title_en) LIKE ? ESCAPE '\\'", [$term]));
-        }
-
-        if (! empty($filters['bbox'])) {
-            [$west, $south, $east, $north] = $filters['bbox'];
-
-            $query->whereBetween('longitude', [$west, $east])
-                ->whereBetween('latitude', [$south, $north]);
-        }
-    }
-
     public function getCategoryAttribute(): ?Category
     {
         return $this->subCategory?->category;
+    }
+
+    public static function sectorLabelFor(string $sector): string
+    {
+        return self::SECTOR_LABELS[mb_strtolower($sector)] ?? $sector;
+    }
+
+    public function getSectorLabelAttribute(): string
+    {
+        return self::sectorLabelFor($this->sector);
+    }
+
+    /**
+     * ساعات العمل ككائن JSON، حتى يرجع {} مو [] لما تكون فاضية (مثل Django).
+     */
+    public function openingHoursForApi(): object
+    {
+        $decoded = json_decode((string) ($this->getAttributes()['opening_hours'] ?? '{}'));
+
+        return is_object($decoded) ? $decoded : (object) [];
     }
 }

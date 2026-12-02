@@ -3,12 +3,13 @@
 namespace App\Http\Resources;
 
 use App\Models\Place;
-use App\Support\Contacts;
+use App\Support\PlaceContact;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * Feature واحدة (نقطة) لطبقات الخريطة العامة.
+ * مكان واحد بصيغة GeoJSON Feature (نقطة على الخريطة).
+ * بيحتاج تحميل: subCategory.category و adminArea و communicationInfo.
  *
  * @mixin Place
  */
@@ -16,14 +17,11 @@ class PlaceFeatureResource extends JsonResource
 {
     public static $wrap = null;
 
-    /**
-     * @return array<string, mixed>
-     */
     public function toArray(Request $request): array
     {
-        $sub = $this->subCategory;
-        $category = $sub?->category;
-        $contact = Contacts::serialize($this->resource);
+        $subCategory = $this->subCategory;
+        $category = $subCategory?->category;
+        $contact = PlaceContact::build($this->communicationInfo, $this->openingHoursForApi());
 
         return [
             'type' => 'Feature',
@@ -39,13 +37,14 @@ class PlaceFeatureResource extends JsonResource
                 'category_slug' => $category?->slug ?? '',
                 'category_name' => $category?->name_ar ?? '',
                 'category_icon' => $category?->icon ?? 'map-pin',
+                // Category ما إلها لون بـ Django: القيمة الافتراضية دائماً
                 'category_color' => '#064239',
-                'sub_category_slug' => $sub?->slug ?? '',
-                'sub_category_name' => $sub?->name_ar ?? '',
-                'sub_category_icon' => $sub?->effective_icon ?? 'map-pin',
-                'sub_category_color' => $sub?->effective_color ?? '#064239',
+                'sub_category_slug' => $subCategory?->slug ?? '',
+                'sub_category_name' => $subCategory?->name_ar ?? '',
+                'sub_category_icon' => $subCategory?->effective_icon ?? 'map-pin',
+                'sub_category_color' => $subCategory?->effective_color ?? '#064239',
                 'sector' => mb_strtolower($this->sector),
-                'sector_label' => Contacts::sectorLabel($this->sector),
+                'sector_label' => $this->sector_label,
                 'admin_area_name' => $this->adminArea?->name_ar ?? '',
                 'phone' => $contact['phone'],
                 'mobile' => $contact['mobile'],

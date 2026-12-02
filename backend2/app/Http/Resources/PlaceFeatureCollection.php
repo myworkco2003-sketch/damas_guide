@@ -2,11 +2,12 @@
 
 namespace App\Http\Resources;
 
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 
 /**
- * FeatureCollection بصيغة GeoJSON لنقاط الأماكن.
+ * FeatureCollection بصيغة GeoJSON للأماكن.
  */
 class PlaceFeatureCollection extends ResourceCollection
 {
@@ -14,9 +15,6 @@ class PlaceFeatureCollection extends ResourceCollection
 
     public $collects = PlaceFeatureResource::class;
 
-    /**
-     * @return array<string, mixed>
-     */
     public function toArray(Request $request): array
     {
         return [
@@ -24,5 +22,11 @@ class PlaceFeatureCollection extends ResourceCollection
             'count' => $this->collection->count(),
             'features' => $this->collection,
         ];
+    }
+
+    /** مثل @never_cache بـ Django: ما بيتخزّن بالمتصفح ولا بالـ proxy */
+    public function withResponse(Request $request, JsonResponse $response): void
+    {
+        $response->header('Cache-Control', 'max-age=0, no-cache, no-store, must-revalidate, private');
     }
 }

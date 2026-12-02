@@ -3,12 +3,14 @@
 namespace App\Http\Resources;
 
 use App\Models\Place;
-use App\Support\Contacts;
+use App\Support\PlaceContact;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * بطاقة المنشأة (Market Card) للواجهة العامة.
+ * تفاصيل مكان لبطاقة المنشأة (Market Card).
+ * بيحتاج تحميل: subCategory.category و adminArea.parent و media و communicationInfo.
  *
  * @mixin Place
  */
@@ -16,13 +18,10 @@ class PlaceDetailResource extends JsonResource
 {
     public static $wrap = null;
 
-    /**
-     * @return array<string, mixed>
-     */
     public function toArray(Request $request): array
     {
-        $sub = $this->subCategory;
-        $category = $sub?->category;
+        $subCategory = $this->subCategory;
+        $category = $subCategory?->category;
         $neighborhood = $this->adminArea?->name_ar ?? '';
         $municipality = $this->adminArea?->parent?->name_ar ?? '';
 
@@ -32,7 +31,7 @@ class PlaceDetailResource extends JsonResource
             'title_en' => $this->title_en,
             'description' => $this->description,
             'sector' => mb_strtolower($this->sector),
-            'sector_label' => Contacts::sectorLabel($this->sector),
+            'sector_label' => $this->sector_label,
             'category' => [
                 'id' => $category?->id,
                 'name_ar' => $category?->name_ar ?? '',
@@ -41,9 +40,9 @@ class PlaceDetailResource extends JsonResource
                 'color' => '#064239',
             ],
             'sub_category' => [
-                'name_ar' => $sub?->name_ar ?? '',
-                'icon' => $sub?->effective_icon ?? 'map-pin',
-                'color' => $sub?->effective_color ?? '#064239',
+                'name_ar' => $subCategory?->name_ar ?? '',
+                'icon' => $subCategory?->effective_icon ?? 'map-pin',
+                'color' => $subCategory?->effective_color ?? '#064239',
             ],
             'location' => [
                 'latitude' => $this->latitude,
@@ -52,10 +51,11 @@ class PlaceDetailResource extends JsonResource
                 'neighborhood' => $neighborhood,
                 'municipality' => $municipality,
             ],
-            'contact' => Contacts::serialize($this->resource),
+            'contact' => PlaceContact::build($this->communicationInfo, $this->openingHoursForApi()),
             'communication_info' => $this->communicationInfo
-                ->map(fn ($c) => ['type' => $c->type, 'value' => $c->value])
-                ->values(),
+                ->map(fn ($row) => ['type' => $row->type, 'value' => $row->value])
+                ->values()
+                ->all(),
             'is_verified' => $this->is_verified,
             'media' => $this->media
                 ->map(fn ($m) => [
@@ -65,7 +65,14 @@ class PlaceDetailResource extends JsonResource
                     'caption' => $m->caption,
                     'is_cover' => $m->is_cover,
                 ])
-                ->values(),
+                ->values()
+                ->all(),
         ];
+    }
+
+    /** مثل @never_cache بـ Django */
+    public function withResponse(Request $request, JsonResponse $response): void
+    {
+        $response->header('Cache-Control', 'max-age=0, no-cache, no-store, must-revalidate, private');
     }
 }
