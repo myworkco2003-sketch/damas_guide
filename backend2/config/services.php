@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'brouter' => [
+    'url' => env('BROUTER_URL', 'http://127.0.0.1:17777'),
+    'timeout' => (int) env('BROUTER_TIMEOUT', 30),
+],
+'mbtiles' => [
+    'path' => env('MBTILES_PATH'),
+],
 ];
