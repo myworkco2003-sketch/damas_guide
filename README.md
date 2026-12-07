@@ -1,15 +1,27 @@
-# منصة خرائط محافظة دمشق الموحدة (Damascus Map Platform)
 
 ## تحديث مخطط البيانات
 
 ترحيلات تطبيق `places` تبدأ بملف `0001_initial.py` واحد مطابق للنماذج الحالية، ومخصص لإنشاء قاعدة جديدة فارغة.
 بعد حذف قاعدة البيانات القديمة وإعادة إنشائها، شغّل `python manage.py migrate` من مجلد `backend`. حذف السجلات فقط لا يكفي؛ يجب أن تكون الجداول وسجل الترحيلات قد أُعيد إنشاؤها أيضاً.
 هذا الترحيل ينشئ البنية فقط ولا يضيف تصنيفات أو بيانات تجريبية تلقائياً.
-لإضافة التصنيفات الرئيسية والفرعية من الملف المعتمد، شغّل `python manage.py seed_categories` بعد `migrate`. البيانات محفوظة في `backend/places/data/categories.json` (8 تصنيفات رئيسية و36 فرعياً). يمكن تكرار الأمر بدون تكرار السجلات؛ يحدّث الأسماء حسب الملف ويحافظ على العلاقات والبيانات الأخرى الموجودة.
+لإضافة التصنيفات الرئيسية والفرعية من الملف المعتمد، شغّل `python manage.py seed_categories` بعد `migrate`. البيانات محفوظة في `backend/places/data/categories.json` (10 تصنيفات رئيسية و47 فرعياً). يمكن تكرار الأمر بدون تكرار السجلات؛ يحدّث الأسماء حسب الملف ويحافظ على العلاقات والبيانات الأخرى الموجودة.
+
+### تحديث تصنيفات التربية والتعليم في قاعدة بيانات موجودة
+
+من مجلد `backend`، شغّل الأوامر التالية بالترتيب دون حذف قاعدة البيانات:
+
+```bash
+python manage.py migrate
+python manage.py seed_categories
+```
+
+ينشئ الترحيل علاقة الأب في جدول `subcategories`، ويضع فروع جامعة دمشق الخمسة تحته مع إبقاء الكليات المسجلة مرتبطة بفرع «كليات». يحدّث أمر `seed_categories` أسماء التصنيفات وعلاقاتها. المواقع الجديدة للفروع التي لا تحتوي بيانات تُضاف لاحقاً بالطريقة المعتادة.
+
 أوامر الاستيراد تستخدم `title_ar` و`SubCategory` وعلاقة `BusRoute.bus`؛ الاستيراد الثقافي يتجاوز الأماكن التي لا يذكر المصدر إحداثياتها ويطبع تنبيهاً لكل منها.
 تحافظ واجهة API على `title` و`contact` والقطاع `public` لتوافق الخريطة، وتعيد أيضاً قائمة `communication_info` الكاملة في تفاصيل المكان.
 
 مشروع سيادي متكامل لنظام خرائط دمشق التفاعلي (Offline-First & Open-Source):
+
 - **الواجهة الأمامية (Frontend)**: مبنية باستخدام Next.js (App Router) + TypeScript + Tailwind CSS v4 + MapLibre GL.
 - **الخريطة المتجهة المعتمدة**: خريطة متجهات محلية 100% (Vector PBF Tiles) فائقة الدقة، نقية وخالية تماماً من المحلات والدكاكين والمطاعم العشوائية والإعلانات، ومقتصرة على:
   - شبكة الشوارع والأوتوسترادات والأزقة الرسمية.
@@ -24,6 +36,13 @@
 ## 🚀 التشغيل السريع (macOS / Linux / Windows)
 
 ### 1. تشغيل الباكيند (Django Backend)
+
+```بعد انشاء قاعدة البيانات في pgadmin 
+يجب تفعيل الميزتين 
+```
+CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE EXTENSION IF NOT EXISTS pgrouting;
+
 
 من المجلد الرئيسي للمشروع:
 
@@ -46,7 +65,6 @@ python manage.py migrate
 
 
 # استيراد الحدود والتقسيمات الإدارية الرسمية لدمشق (16 بلدية و 98 حي)
-python manage.py migrate
 python manage.py seed_routing
 python manage.py seed_categories
 python manage.py seed_admin_areas
@@ -60,6 +78,20 @@ python manage.py seed_health_facilities_2026
 python manage.py seed_damascus_service_departments
 python manage.py seed_cultural_directorate
 python manage.py seed_form_added_places
+# new seed
+python manage.py seed_municipality_new1
+python manage.py seed_ministries_new2
+python manage.py seed_colleges
+python manage.py seed_embassies_new1
+python manage.py seed_courts_new1
+python manage.py seed_police_stations_new1
+python manage.py seed_communications_service_centers_new1
+python manage.py seed_postal_centers_new1
+python manage.py seed_mosques
+python manage.py seed_schools
+python manage.py seed_banks
+python manage.py seed_religious_centers
+python manage.py seed_public_facilities_new1
 # إنشاء حساب المدير (لإدارة التصنيفات والمنشآت من لوحة التحكم /admin/)
 python manage.py createsuperuser
 

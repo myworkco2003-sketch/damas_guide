@@ -1,4 +1,3 @@
-
 <?php
 
 use App\Http\Controllers\Api\General\AdminAreaController;
@@ -8,6 +7,7 @@ use App\Http\Controllers\Api\General\PlaceController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\App\TransitController;
 use App\Http\Controllers\Api\App\RoutingController;
+use App\Http\Controllers\Api\General\SearchController;
 
 Route::get('admin-areas/', [AdminAreaController::class, 'index'])
     ->name('admin_areas_geojson');
@@ -42,3 +42,5 @@ Route::get('/transit/routes/{routeId}/', [TransitController::class, 'routeGeoJso
     ->name('transit.routes.show');
 
 Route::get('/routing/', [RoutingController::class, 'calculate']);
+Route::get('search/', [SearchController::class, 'index'])
+    ->name('search');
